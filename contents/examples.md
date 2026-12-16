@@ -38,6 +38,22 @@ matter.
 | Example | Demo | Source |
 |---|---|---|
 | `httpclient.nim` | Sync + async HTTP client, pooling, UDS | [source](https://github.com/openpeeps/powpow/blob/main/examples/httpclient.nim) |
+| `http_proxy.nim` | Forward HTTP proxy with two backends (:9080) | [source](https://github.com/openpeeps/powpow/blob/main/examples/http_proxy.nim) |
+
+## Asyncio and SSE
+
+Same servers on `powpow/asyncio` futures (or the stock dispatcher twin):
+only the future machinery differs.
+
+| Example | Demo | Source |
+|---|---|---|
+| `asyncio_httpserver.nim` | `HttpServer` + `powpow/asyncio` (:9031) | [source](https://github.com/openpeeps/powpow/blob/main/examples/asyncio_httpserver.nim) |
+| `asyn_httpserver.nim` | Identical server on `std/asyncdispatch` (:9032) | [source](https://github.com/openpeeps/powpow/blob/main/examples/asyn_httpserver.nim) |
+| `asyncio_httpserver_threads.nim` / `asyn_httpserver_threads.nim` | Multi-threaded twins (x12 workers, :9041/:9042) | [source](https://github.com/openpeeps/powpow/blob/main/examples/asyncio_httpserver_threads.nim) |
+| `httpserver_async.nim` | `startAsync` handler style (:9001) | [source](https://github.com/openpeeps/powpow/blob/main/examples/httpserver_async.nim) |
+| `h2_async.nim` | HTTP/2 over TLS with async handlers (:8443) | [source](https://github.com/openpeeps/powpow/blob/main/examples/h2_async.nim) |
+| `http_raw_asyncio.nim` / `http_raw_ad.nim` | Raw framings: `AsyncStream` vs `asyncnet`, same bytes | [source](https://github.com/openpeeps/powpow/blob/main/examples/http_raw_asyncio.nim) |
+| `sse_server.nim` / `sse_client.nim` | Server-sent events with `Last-Event-ID` resume (:9007) | [source](https://github.com/openpeeps/powpow/blob/main/examples/sse_server.nim) |
 
 ## WebSocket
 
@@ -78,6 +94,15 @@ matter.
 `devcert.nim` is a shared helper (throwaway self-signed cert/key), not a
 standalone demo.
 
+## Benchmarks
+
+Micro-benchmark triples (asyncio / asyncdispatch / Chronos), release builds:
+
+- `bench_await*.nim`: sequential `sleepAsync(0)` cycles (throughput, p50/p99)
+- `bench_gather*.nim`: N concurrent one-shot timers gathered at once
+- `bench_echo*.nim`: TCP echo over `AsyncStream` (sequential, then 8 conns)
+- `l7proxy_bench.nim`: L7 reverse-proxy throughput harness
+
 ## Port map
 
 | Port | Example |
@@ -97,6 +122,10 @@ standalone demo.
 | 9040 | `http2server` (`h2` over TLS by default, `--h2c` for cleartext) |
 | 9443 | `tls_server` |
 | 9444 | `httpserver_ktls` |
+| 9031 / 9032 | `asyncio_httpserver` / `asyn_httpserver` |
+| 9041 / 9042 | threaded asyncio / asyncdispatch twins |
+| 9080, 9081, 9082 | `http_proxy` and its two backends |
+| 8443 | `h2_async` |
 | none | `timers_scheduler`, `fswatch`, `stream_pipe`, `httpclient` |
 | UDS path | `uds_server` (`/tmp/powpow.sock`) |
 

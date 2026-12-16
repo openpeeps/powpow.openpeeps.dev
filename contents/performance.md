@@ -1,6 +1,6 @@
 ---
 title: Performance
-description: "powpow's performance mechanisms — SIMD, pooling, zero-copy, timer wheel — plus the dummy benchmarks."
+description: "powpow's performance mechanisms, SIMD, pooling, zero-copy, timer wheel, plus the dummy benchmarks."
 keywords: ["powpow", "performance", "benchmarks", "simd", "zero-copy"]
 ---
 
@@ -12,11 +12,12 @@ them visible in the source and the benchmark numbers below.
 ## Mechanisms
 
 - **Zero-copy parsing.** The HTTP parser materializes request fields lazily from
-  byte offsets — nothing is copied until you ask for it.
+  byte offsets: nothing is copied until you ask for it.
   ([parser](http/parser))
 - **Zero-copy file transmission.** Files are sent with `sendfile`
-  (`TransmitFile` on Windows) — no userspace round-trip. Under the io_uring
-  backend they go through `IORING_OP_SPLICE` (file → pipe → socket), which is
+  (overlapped `TransmitFile` on Windows when opted in via
+  `-d:powpowUseTransmitFile`), no userspace round-trip. Under the io_uring
+  backend they go through `IORING_OP_SPLICE` (file to pipe to socket), which is
   equally copy-free. ([static files](http/static-files))
 - **Zero-copy sends (io_uring).** `IORING_OP_SEND_ZC` pins the buffer once and
   reports a `IORING_CQE_F_NOTIF` before the pages may be reused; registered
@@ -42,6 +43,26 @@ them visible in the source and the benchmark numbers below.
 - **`SO_REUSEPORT`** distributes connections across one loop per CPU core with
   zero cross-thread communication. ([concurrency](concurrency))
 - **Edge-triggered I/O** on kqueue/epoll.
+- **Microtask continuations.** Awaited futures resume on the loop thread
+  through the bounded microtask queue (512 per drain): no wake syscall
+  per completion, and a settled future does not wait a full extra turn.
+  Cross-thread wakes are coalesced (only empty-to-non-empty queue
+  transitions arm the wake fd), so future-heavy handlers do not fragment
+  poll batching.
+- **Occupancy-bitmap timer scans.** Fire and timeout scans walk occupied
+  wheel slots only, and a cached earliest-deadline skips the scan entirely
+  while nothing can be due.
+- **Empty-selector fast path.** With ready loop-thread work and no fd
+  watchers or timers registered, a poll turn skips the readiness syscall
+  (a `kevent(0)` costs ~13.6us on macOS, which otherwise dominates a bare
+  await cycle). It is gated on the alive-watcher count and inert in
+  servers, where watchers and timers are always present.
+- **Asyncio await economics.** Sequential `sleepAsync(0)` round-trips run
+  at ~3.2M/s (p50 0.26us) in the empty-loop regime above, versus ~139k/s
+  for `std/asyncdispatch` and ~36k/s for Chronos on the same host; gathered
+  timers and TCP echo are in the same band across frameworks (echo favors
+  asyncio: ~31.6k req/s single-connection). Benchmarks:
+  `examples/bench_await*.nim`, `bench_gather*.nim`, `bench_echo*.nim`.
 
 ## io_uring: what to expect
 
@@ -57,7 +78,7 @@ It helps to be precise about where io_uring wins and where it does not.
 io_uring's headline advantage is **parallelism**: many independent operations
 (files, sockets, storage, buffered I/O) can be submitted in a batch and executed
 asynchronously, with completions reaped in one pass. But HTTP/1.x over TCP is
-**serialized per connection** — at any moment a connection has at most one
+**serialized per connection**: at any moment a connection has at most one
 `RECV` and one `SEND` in flight, because a client sends a request and waits for
 the response before the next request. There is nothing for io_uring to parallelize
 in that single request/response cycle, so on a small number of connections the
@@ -72,14 +93,14 @@ serialization and parsing, not by the I/O backend.
 
 The advantage shows up as **concurrency scales** and for **non-socket I/O**:
 
-- **High connection counts** — one `io_uring_enter` submits ops across many
+- **High connection counts**: one `io_uring_enter` submits ops across many
   connections at once (powpow keeps several `ACCEPT` ops in flight per
   listener), and completions are reaped in a tight CQ loop. At thousands of
   concurrent connections this reduces syscall overhead versus epoll's
   per-event `recv`/`send` round trips.
-- **`Connection: close` churn** — the accept/connect/read/write/close lifecycle
+- **`Connection: close` churn**: the accept/connect/read/write/close lifecycle
   is syscall-heavy, which is where batching and fixed-file registration pay off.
-- **Zero-copy static file serving** — `IORING_OP_SENDFILE` (kernel ≥ 6.0) streams
+- **Zero-copy static file serving**: `IORING_OP_SENDFILE` (kernel ≥ 6.0) streams
   a file to the socket with no userspace round trip; older kernels fall back to a
   `READ` + `SEND` pump.
 
@@ -88,9 +109,9 @@ The advantage shows up as **concurrency scales** and for **non-socket I/O**:
 To stay correct on kernels ≥ 5.6 while still using newer features where present,
 fast paths are enabled at runtime based on the detected kernel version:
 
-- `IORING_OP_SENDFILE` — kernel ≥ 6.0 (fallback to READ + SEND below).
-- Multishot `ACCEPT` — kernel ≥ 6.0 (fallback to a batch of one-shot accepts).
-- Provided-buffer multishot `RECV` — opt-in via `-d:powpowBufferSelect`,
+- `IORING_OP_SENDFILE`: kernel ≥ 6.0 (fallback to READ + SEND below).
+- Multishot `ACCEPT`: kernel ≥ 6.0 (fallback to a batch of one-shot accepts).
+- Provided-buffer multishot `RECV`: opt-in via `-d:powpowBufferSelect`,
   kernel ≥ 5.19 (falls back to the one-shot RECV path).
 
 A few build-time switches exist for A/B testing the implementation choices:
@@ -103,11 +124,11 @@ io_uring's parallelism becomes genuinely relevant with protocols that multiplex
 many independent streams over a single connection:
 
 - **HTTP/2** multiplexes requests over one TCP connection, so multiple reads and
-  writes for independent streams are in flight at once — a much better fit for
+  writes for independent streams are in flight at once: a much better fit for
   io_uring than HTTP/1.x. powpow ships an experimental implementation
   (see [HTTP/2](http/http2)) that reuses the same `SEND`/`SPLICE` pumps.
 - **HTTP/3 (QUIC)** decouples streams from TCP entirely, running over UDP with
-  its own framing — the clearest case where io_uring's completion-driven model
+  its own framing: the clearest case where io_uring's completion-driven model
   can meaningfully reduce per-stream overhead.
 
 For today's HTTP/1.x, treat the io_uring backend as a way to reach epoll parity
@@ -188,7 +209,7 @@ Transfer/sec:     26.98MB
 
 From `tests/bench_concurrent_events.nim` (`nim c -d:release -r
 tests/bench_concurrent_events.nim`, median of 3 runs). Pipe file
-descriptors registered on the loop, all fired at once — measures dispatch
+descriptors registered on the loop, all fired at once: measures dispatch
 scalability, not HTTP throughput.
 
 Capacity scaling:
@@ -252,7 +273,7 @@ There is also a dedicated loop benchmark: `tests/bench_concurrent_events.nim`.
 
 Keep-alive throughput is the pooling story: a reused connection costs no
 allocation and no session-table hashing. `Connection: close` is the pool-miss
-worst case — a full TCP handshake and teardown per request, bottlenecked by the
+worst case: a full TCP handshake and teardown per request, bottlenecked by the
 kernel (TIME_WAIT recycling, ephemeral ports), typically 10–20x below
 keep-alive on loopback no matter the userspace code.
 

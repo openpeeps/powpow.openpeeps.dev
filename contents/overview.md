@@ -31,7 +31,7 @@ It is also used as a networking backend by
 - **Zero-copy where it counts.** Request fields are materialized lazily from
   byte offsets; files are sent with `sendfile`; responses can be streamed.
 - **Platform-native event notification.** Built on top of `epoll` (Linux),
-  `kqueue` (BSD, macOS) and `IOCP` (Windows), with a `poll` fallback — plus an
+  `kqueue` (BSD, macOS) and `IOCP` (Windows), with a `poll` fallback, plus an
   opt-in Linux **io_uring** backend ([guide](io_uring)) that drives
   everything through submission/completion ops instead of readiness events.
 
@@ -59,40 +59,44 @@ It is also used as a networking backend by
 
 The aggregate module `src/powpow.nim` re-exports:
 
-- `types` — core shared types
-- `platform` — the active I/O backend (except `close`, which lives on `Loop`)
-- `loop` — the event loop
-- `net` — TCP, UDP, DNS, TLS, socket helpers, raw-fd streams (incl. `stream`)
-- `proto` — HTTP, WebSocket, multi-threaded server, rate limiter, clients,
+- `types`: core shared types
+- `platform`: the active I/O backend (except `close`, which lives on `Loop`)
+- `loop`: the event loop
+- `net`: TCP, UDP, DNS, TLS, socket helpers, raw-fd streams (incl. `stream`)
+- `proto`: HTTP, WebSocket, multi-threaded server, rate limiter, clients,
   proxy, HTTP/2
 
 `signal` (relay + OS signals), `fswatch` (file watching), `threadpool`
-(worker pool) and the `ws` client facade are **opt-in**: `import
-powpow/signal`, `powpow/fswatch`, `powpow/threadpool`, `powpow/ws`
-respectively. Server-side WebSocket stays available through `proto`.
+(worker pool), `process` (child supervision), `asyncio` (futures
+framework) and the `ws` client facade are **opt-in**: `import
+powpow/signal`, `powpow/fswatch`, `powpow/threadpool`, `powpow/process`,
+`powpow/asyncio`, `powpow/ws` respectively. Server-side WebSocket stays
+available through `proto`.
 
 ## Feature matrix
 
 | Area | Status |
 |---|---|
-| Core event loop (`loop.nim`) | Done — single-threaded reactor, 4-level timer wheel, deferred/idle/observer hooks, thread-safe `postToLoop`/`stop` |
-| TCP networking (`net/tcp.nim`) | Done — non-blocking server/client, connection pooling, corking, `sendv`, zero-copy file send, UDS, `closeAfterDrain` |
-| UDP networking (`net/udp.nim`) | Done — bound and connected sockets |
-| Async DNS (`net/dns.nim`) | Done — in-loop resolver, `/etc/hosts` + `resolv.conf`, A/AAAA, TTL cache |
-| OS signals (`signal.nim`) | Done — signalfd (Linux), self-pipe (macOS/BSD/POSIX), Ctrl+C (Windows) |
-| File system watching (`fswatch.nim`) | Done — `kqueue` (macOS/BSD), `inotify` (Linux); Windows not yet implemented |
-| Raw-fd streaming (`stream.nim`) | Done — `IoStream` for pipes/socketpair/UDS/IPC; edge-triggered drain, write buffering, read backpressure; Windows not yet implemented |
-| HTTP/1.1 parser (`proto/http.nim`) | Done — incremental zero-copy, chunked, streaming, multipart |
-| HTTP server (`proto/httpserver.nim`) | Done — own-router design, static files, Range/conditional requests, pipelining |
+| Core event loop (`loop.nim`) | Done: single-threaded reactor, 4-level timer wheel, deferred/microtask/idle/observer hooks, thread-safe `postRaw`/`postToLoop`/`stop`, slow-callback hook, loop-lag detector, per-drain budgets |
+| TCP networking (`net/tcp.nim`) | Done: non-blocking server/client, connection pooling, corking, `sendv`, zero-copy file send, UDS, `closeAfterDrain` |
+| UDP networking (`net/udp.nim`) | Done: bound and connected sockets |
+| Async DNS (`net/dns.nim`) | Done: in-loop resolver, `/etc/hosts` + `resolv.conf`, A/AAAA, TTL cache |
+| OS signals (`signal.nim`) | Done: signalfd (Linux), self-pipe (macOS/BSD/POSIX), Ctrl+C (Windows) |
+| File system watching (`fswatch.nim`) | Done: `kqueue` (macOS/BSD), `inotify` (Linux), `ReadDirectoryChangesW` for Windows directories (snapshot polling for single files) |
+| Raw-fd streaming (`stream.nim`) | Done: `IoStream` for pipes/socketpair/UDS/IPC; edge-triggered drain, write buffering, read backpressure; Windows is sockets-only (IOCP) |
+| Async framework (`asyncio/`) | Done: `{.async.}`/`await` futures on the loop, `sleepAsync`, structured `gather`/`TaskGroup`, sync primitives, threadpool-backed async file I/O (`readFileAsync`, `pread`/`pwrite` ranges) |
+| Process supervision (`process.nim`) | Done: `watchChild`/`spawnChild` on the loop with stdout/stderr capture, stdin pipe, graceful terminate with escalation (POSIX signals; Windows via process handles) |
+| HTTP/1.1 parser (`proto/http.nim`) | Done: incremental zero-copy, chunked, streaming, multipart |
+| HTTP server (`proto/httpserver.nim`) | Done: own-router design, static files, Range/conditional requests, pipelining |
 | WebSocket (`proto/ws.nim`) | Done: RFC 6455 with standalone and HTTP-upgrade servers, `wss://` on both ends, subprotocols, custom headers, keepalive timers, and a self-managed client (`newWsClient`, opt-in via `powpow/ws`) with auto-reconnect |
-| Multi-threaded HTTP server (`proto/multithread.nim`) | Done — `SO_REUSEPORT`, one loop per worker |
-| Thread pool (`threadpool.nim`) | Done — N workers + dispatch thread owning a private loop; generic `submitWork[T]` results delivered as serialized callbacks; graceful drain close + discard shutdown |
-| TLS (`net/tls.nim`) | Done — OpenSSL, implicit + upgrade (not on Windows) |
-| DTLS (`net/dtls.nim`) | Done — DTLS 1.2 (RFC 6347) over the UDP backend: one socket, per-peer sessions, stateless HMAC cookie exchange, retransmission timers, idle/handshake sweepers (not on Windows) |
-| SIMD scanning (`proto/simdscan.nim`) | Done — SSE2 CRLF detection with scalar fallback |
-| Rate limiting (`proto/ratelimit.nim`) | Done — sliding window per IP, multi-window support (e.g. hourly + daily quotas checked atomically) |
-| io_uring backend (`io/uring.nim`) | Done — opt-in Linux submission-based backend: full io_uring API binding, probe-based feature detection, zero-copy `SEND_ZC` + `SPLICE` file sends, registered buffers (`-d:powpowIoUring`) |
-| HTTP/2 (`proto/http2*.nim`) | Experimental — RFC 7540 server + multiplexing client with full HPACK, h2c (prior knowledge + Upgrade) and h2 over TLS/ALPN, flow control, GOAWAY draining; no push/priority yet (see [HTTP/2](http/http2)) |
+| Multi-threaded HTTP server (`proto/multithread.nim`) | Done: `SO_REUSEPORT`, one loop per worker |
+| Thread pool (`threadpool.nim`) | Done: N workers + dispatch thread owning a private loop; generic `submitWork[T]` results delivered as serialized callbacks; graceful drain close + discard shutdown |
+| TLS (`net/tls.nim`) | Done: OpenSSL, implicit + upgrade (not on Windows) |
+| DTLS (`net/dtls.nim`) | Done: DTLS 1.2 (RFC 6347) over the UDP backend: one socket, per-peer sessions, stateless HMAC cookie exchange, retransmission timers, idle/handshake sweepers (not on Windows) |
+| SIMD scanning (`proto/simdscan.nim`) | Done: SSE2 CRLF detection with scalar fallback |
+| Rate limiting (`proto/ratelimit.nim`) | Done: sliding window per IP, multi-window support (e.g. hourly + daily quotas checked atomically) |
+| io_uring backend (`io/uring.nim`) | Done: opt-in Linux submission-based backend: full io_uring API binding, probe-based feature detection, zero-copy `SEND_ZC` + `SPLICE` file sends, registered buffers (`-d:powpowIoUring`) |
+| HTTP/2 (`proto/http2*.nim`) | Experimental: RFC 7540 server + multiplexing client with full HPACK, h2c (prior knowledge + Upgrade) and h2 over TLS/ALPN, flow control with connection-window autotune, weighted DATA scheduling, CONTINUATION flood limits, GOAWAY draining; no server push yet (see [HTTP/2](http/http2)) |
 | HTTP/3 (QUIC) | Not planned |
 
 ## Feature details
@@ -101,21 +105,38 @@ respectively. Server-side WebSocket stays available through `proto`.
 - Single-threaded non-blocking reactor
 - I/O multiplexing via kqueue (macOS/BSD), epoll (Linux), IOCP (Windows) or poll (fallback)
 - **io_uring** (Linux, opt-in): the same loop driven by submission/completion
-  ops — one `io_uring_enter` per iteration, op-driven sockets, kernel-timeout
+  ops: one `io_uring_enter` per iteration, op-driven sockets, kernel-timeout
   sleeps ([guide](io_uring))
-- 4-level hierarchical timer wheel — O(1) insert/fire/cancel
+- 4-level hierarchical timer wheel: O(1) insert/fire/cancel
 - One-shot and repeating interval timers
-- Deferred callbacks (executed before each I/O poll iteration)
+- Deferred callbacks (executed before each I/O poll iteration, and again
+  for work queued by I/O callbacks in the same turn)
+- Microtask queue (`nextTick`, bounded per drain) for loop-thread
+  continuations, drained before timers prevent stale futures from
+  waiting a full extra turn
+- Cross-thread posting: `postRaw` (unmanaged MPSC slots, the sound
+  worker path), `callSoonThreadsafe`/`cancel`, and
+  `completeThreadsafe`/`failThreadsafe` for settling futures from
+  workers; `postToLoop` wakes are coalesced
+- Per-drain budgets (`maxDeferredPerTurn`, `maxPostedPerTurn`,
+  `maxMicrotasksPerTurn`) cap callbacks per drain so one queue cannot
+  stall the loop; leftovers run on the next drain
+- Observability: slow-callback hook (`setSlowHook`), loop-lag detector
+  (`setLagHook`, `LoopInfo.lagMs`/`maxLagMs`), `Loop.info()`/`dump()`
+  inspector, compile-out `LoopStats` (`-d:powpowEnableMetrics`)
 - Idle handlers (executed when no I/O events are pending)
-- Pointer-based fd watcher dispatch — zero hash-table lookups on the hot path
+- Pointer-based fd watcher dispatch: zero hash-table lookups on the hot path
 - Generation-counter stale event detection
 - Dead watcher sweep with zombie/retired list for in-flight event safety
 - Thread-safe `stop()` via eventfd (Linux) or self-pipe (macOS/BSD)
 - Buffer pool for shared read buffers
-- Adaptive event capacity scaling (min 64, max 4096)
+- Adaptive event capacity scaling (min 64, max 16384)
+- Empty-selector fast path: a poll turn with ready loop-thread work and
+  no registered watchers or timers skips the readiness syscall (the
+  alive-watcher count gates it; inert in servers)
 
 ### io_uring backend
-- Full io_uring API binding against `linux/io_uring.h` — all opcodes, register
+- Full io_uring API binding against `linux/io_uring.h`: all opcodes, register
   ops, SQE/CQE/setup/enter flags and the ABI structs, with `io_uring_prep_*`
   style helpers; no liburing dependency
 - Feature detection via `IORING_REGISTER_PROBE` (per-opcode bitmap) instead of
@@ -141,7 +162,7 @@ respectively. Server-side WebSocket stays available through `proto`.
 - Per-connection read buffer pooling
 
 ### Async DNS
-- In-loop DNS resolver (RFC 1035) — no blocking `getaddrinfo`, no worker threads
+- In-loop DNS resolver (RFC 1035): no blocking `getaddrinfo`, no worker threads
 - Reads `/etc/hosts` (checked first) and `/etc/resolv.conf` (nameservers incl.
   IPv6 with `%scope`, `search`/`domain`, `ndots`, `timeout`, `attempts`)
 - A + AAAA queries with A-fallback; TCP retry for truncated responses
@@ -157,7 +178,7 @@ respectively. Server-side WebSocket stays available through `proto`.
 - `OsSignal` enum: SIGHUP, SIGINT, SIGQUIT, SIGUSR1/2, SIGPIPE, SIGALRM, SIGTERM,
   SIGURG, SIGCHLD, SIGIO
 - Platform-native delivery: signalfd (Linux), self-pipe (macOS/BSD/POSIX),
-  `SetConsoleCtrlHandler` Ctrl+C (Windows) — no global signal handlers
+  `SetConsoleCtrlHandler` Ctrl+C (Windows): no global signal handlers
 - Graceful shutdown on SIGINT/SIGTERM without blocking the loop
 
 ### Raw-fd streaming
@@ -170,11 +191,12 @@ respectively. Server-side WebSocket stays available through `proto`.
   pipe buffer and blocks the writer)
 - `close` is the single terminal transition and fires `onClose` exactly once;
   `closeAfterWrite` flushes then delivers EOF to the peer
-- Platform notes: regular files work on kqueue but not epoll; Windows compiles
-  the module away (IOCP is sockets-only)
+- Platform notes: regular files work on kqueue but not epoll (use the
+  threadpool-backed async file API instead, see [asyncio](asyncio));
+  Windows supports socket fds only (IOCP)
 
 ### HTTP/1.1 parser
-- Incremental, zero-copy parser — materialize strings lazily from byte offsets
+- Incremental, zero-copy parser: materialize strings lazily from byte offsets
 - O(1) method dispatch via first-byte switch
 - Pipelined request support
 - Streaming body handling via callback
@@ -183,7 +205,7 @@ respectively. Server-side WebSocket stays available through `proto`.
 - Multipart form data support
 
 ### HTTP server
-- Implement-your-own-router — lower-level callback-based design
+- Implement-your-own-router: lower-level callback-based design
 - `OnRequestCallback* = proc(req: HttpRequest, res: HttpResponse) {.gcsafe.}`
 - Higher-level frameworks implement routing on top of this callback
 - Streaming response body
@@ -206,7 +228,7 @@ respectively. Server-side WebSocket stays available through `proto`.
 ### Multi-threaded HTTP server
 - `SO_REUSEPORT` kernel-level connection distribution
 - One event loop + listen socket per worker thread
-- Zero cross-thread communication — no single-threaded acceptor bottleneck
+- Zero cross-thread communication: no single-threaded acceptor bottleneck
 - Graceful shutdown via shutdown pipe
 
 ### SIMD-accelerated scanning
@@ -214,10 +236,10 @@ respectively. Server-side WebSocket stays available through `proto`.
 - Scalar fallback for non-x86 architectures
 
 ### Platform abstraction
-- `kqueue` — macOS/BSD (high-performance, edge-triggered)
-- `epoll` — Linux (with eventfd wake)
-- `poll` — POSIX fallback
-- `iocp` — Windows (I/O Completion Ports)
+- `kqueue`: macOS/BSD (high-performance, edge-triggered)
+- `epoll`: Linux (with eventfd wake)
+- `poll`: POSIX fallback
+- `iocp`: Windows (I/O Completion Ports)
 
 ### Networking common
 - Platform-agnostic socket API and address resolution (IPv4 + IPv6)
@@ -229,5 +251,5 @@ respectively. Server-side WebSocket stays available through `proto`.
 ## Where to go next
 
 - [Getting started](getting-started)
-- [Examples index](examples) — 30 runnable programs covering every feature
+- [Examples index](examples): 50+ runnable programs covering every feature
 - [API reference](https://openpeeps.github.io/powpow/theindex.html)

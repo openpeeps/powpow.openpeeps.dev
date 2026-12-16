@@ -22,19 +22,19 @@ and [`examples/stream_server.nim`](https://github.com/openpeeps/powpow/blob/main
 | `serveFile(res, req, path, fsRoot, ...)` | Full conditional request handling: `If-None-Match`, `If-Modified-Since`, `If-Range`, Range, `304`/`206` | resumable downloads |
 | `serveStatic(res, req, urlPrefix, fsRoot, indexFiles)` | Serve a whole directory tree from a root, with index files and MIME detection | static sites |
 
-`serveFile`/`serveStatic` return `bool` — `false` means the file was not found
+`serveFile`/`serveStatic` return `bool`: `false` means the file was not found
 under the root (caller sends its own 404).
 
 ## Examples
 
 ```nim
-# A /download route — attachment, Range-aware
+# A /download route: attachment, Range-aware
 res.sendFile("/var/data/report.pdf", req)
 
-# A /video route — streamed, keep-alive, Range-aware
+# A /video route: streamed, keep-alive, Range-aware
 res.streamFile("/var/media/big.webm", req)
 
-# A /resume route — full conditional + Range handling
+# A /resume route: full conditional + Range handling
 discard serveFile(res, req, "/var/media/big.webm",
                   fsRoot = "/var/media")
 
@@ -56,9 +56,15 @@ let (ok, start, length) = parseRange(req.getHeaders()["Range"][0], fileSize)
 `If-Modified-Since`, `If-Range` and `Range`, emitting `304 Not Modified` and
 `206 Partial Content` as appropriate. `streamFile` is always Range-aware.
 
+With `precompressed = true`, `serveStatic` serves a `file.br` or `file.gz`
+sidecar (with `Content-Encoding`) when the client negotiates it: the
+on-the-fly compression cost is paid once at build time instead of per
+request. `tryServePrecompressed(res, req, filePath)` exposes the same
+negotiation for `serveFile` routes.
+
 ## MIME types & helpers
 
-- `getFileExt(path): string` — extension from a path
+- `getFileExt(path): string`: extension from a path
 - MIME detection is based on file extensions via the `mimedb` package
 
 ## Safety

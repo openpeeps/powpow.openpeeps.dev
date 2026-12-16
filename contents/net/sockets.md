@@ -64,9 +64,9 @@ while remain > 0:
 ```
 
 `SendFileChunkSize` is 65536; `DefaultSendFileChunk` is 0 (send all).
-On Windows the zero-copy path is not wired yet (see the `TransmitFile` TODO
-in `net/common.nim`) — file sends fall back to a read+`send` loop with the
-same bytes on the wire.
+On Windows, file sends use overlapped `TransmitFile` when opted in via
+`setUseTransmitFile(true)` or `-d:powpowUseTransmitFile`; by default they
+fall back to a read+`send` loop with the same bytes on the wire.
 
 ## File helpers
 

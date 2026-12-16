@@ -6,13 +6,13 @@ keywords: ["powpow", "event loop", "timers", "kqueue", "epoll", "loop"]
 
 # Event loop
 
-The `Loop` is the heart of powpow. Everything — TCP, UDP, HTTP, WebSocket,
-DNS, signals, file watching, timers — is driven by a single `Loop`. It is a
+The `Loop` is the heart of powpow. Everything (TCP, UDP, HTTP, WebSocket,
+DNS, signals, file watching, timers) is driven by a single `Loop`. It is a
 single-threaded non-blocking reactor over the platform's native multiplexer
 (`kqueue` on macOS/BSD, `epoll` on Linux, `IOCP` on Windows, `poll` as a
 fallback). On Linux the same loop can instead use the opt-in **io_uring**
 backend, where I/O is driven by submission/completion ops rather than
-readiness events — see the [io_uring guide](../io_uring).
+readiness events: see the [io_uring guide](../io_uring).
 
 Runnable example: [`examples/timers_scheduler.nim`](https://github.com/openpeeps/powpow/blob/main/examples/timers_scheduler.nim).
 
@@ -27,11 +27,11 @@ Most higher-level helpers can create their own loop for you (`newHttpServer()`,
 `connectUdp()`, `newFileWatcher()`, `openStream()`, `newStreamPair()`,
 `newSignalRelay()`, `newOsSignalRelay()`, the blocking `connect()` family and
 the one-shot `resolve*Async` DNS overloads), but passing an explicit `Loop` is
-how you compose several services — HTTP, DNS, signals, timers — into one
+how you compose several services, HTTP, DNS, signals, timers, into one
 process and one thread.
 
 Ownership rule shared by all of them: a handle created **without** a loop owns
-it (`ownsLoop`) — `close()` frees it (stopping first when called from a
+it (`ownsLoop`): `close()` frees it (stopping first when called from a
 callback) and `run()` frees it on exit. A handle created **with** a loop never
 closes it; the owner frees the loop. `getLoop()` exposes either loop for
 sharing, and `stop()` is the from-a-callback form of `close()`.
@@ -77,23 +77,79 @@ Timer callbacks receive the timer's id (`TimerId`, a distinct `int`).
 
 ## Deferred callbacks
 
-Run before the next poll iteration — the "do this as soon as the current event
-handling unwinds" queue.
+Run before the next poll iteration: the "do this as soon as the current event
+handling unwinds" queue. Only callbacks queued before a drain begins run in
+that drain (re-deferred work waits for the next drain, so a callback cannot
+livelock the loop by re-deferring itself). Work queued by I/O callbacks also
+drains later in the same turn, before post-wait timers.
 
 ```nim
 loop.deferCall(proc() = echo "runs before the next poll")
 ```
 
-## Cross-thread posting
+## Microtasks
 
-`postToLoop` is the safe way to get work onto the loop from another thread.
+`nextTick` queues a continuation on the microtask queue, drained before
+timers and I/O (and again after I/O dispatch). This is where awaited futures
+resume on the loop thread, so a settled future does not wait a full extra
+turn. Each drain is bounded by `maxMicrotasksPerTurn` (default 512);
+overflow waits for the next turn, so a self-requeueing task cannot starve
+the loop.
 
 ```nim
-# from any thread:
-loop.postToLoop(proc() = echo "runs on the loop thread")
+loop.nextTick(proc() = echo "runs on this turn, before timers")
 ```
 
-This is the primitive the thread-safety tests and multi-threaded server rely on.
+Both queues have optional per-drain budgets, unlimited by default:
+`loop.maxDeferredPerTurn` and `loop.maxPostedPerTurn` (0 = unlimited).
+Capped leftovers run on the next drain, in order.
+
+## Cross-thread posting
+
+Getting work onto the loop thread from other threads has three sound paths.
+Pick by payload:
+
+```nim
+# 1. postRaw: static fn pointer + unmanaged data pointer. The only sound
+#    worker path for arbitrary payloads (allocShared slot, freed by the
+#    callback on the loop thread). No closure envs cross threads.
+loop.postRaw(myFn, mySlot)
+
+# 2. postToLoop: closure callbacks for loop-thread-created captures.
+#    Workers must not post closures capturing managed state created off
+#    the loop thread (ORC per-thread registry corruption); use postRaw
+#    or the threadsafe completion helpers instead. Wakes are coalesced:
+#    only the empty-to-non-empty transition arms the wake fd.
+loop.postToLoop(proc() = echo "runs on the loop thread")
+
+# 3. callSoonThreadsafe + cancel: fire-once post with a cancellable handle.
+let h = loop.callSoonThreadsafe(proc() = echo "maybe")
+h.cancel()   # safe from any thread, best effort
+```
+
+From `powpow/asyncio`, workers settle futures with `completeThreadsafe` /
+`failThreadsafe` (plain-bits values directly; `string`/`seq[byte]` by byte
+copy; other managed types are rejected at compile time). See
+[asyncio](../asyncio).
+
+## Observability: slow callbacks, lag, inspector
+
+```nim
+loop.setSlowHook(5, proc(name: string, elapsedMs: int64) =
+  echo name, " took ", elapsedMs, "ms")   # 0 disables
+
+loop.setLagHook(50, proc(lagMs: int64) =
+  echo "loop lagged ", lagMs, "ms past its wake deadline")
+
+let info = loop.info()   # timers, fds, queues, nextDeadlineMs, lagMs, maxLagMs
+echo loop.dump()         # one-line human-readable summary
+```
+
+The lag detector samples finite blocking waits only (`poll(0)` and infinite
+waits have no deadline to miss), anchored at the poll-start clock sample so
+pre-wait callback overrun counts as lag. Counters always update; the hook
+only reports. `LoopStats` counters (`loop.stats()`) are compile-out unless
+built with `-d:powpowEnableMetrics`.
 
 ## Idle handlers
 
@@ -148,10 +204,10 @@ the file watchers register their own) and closes the platform backend.
 
 ## Public `Loop` fields
 
-- `platform*: Platform` — the active I/O backend
-- `bufPool*: seq[ptr UncheckedArray[byte]]` — the shared read-buffer pool
-- `dns*: ref RootObj` — the DNS resolver, when created
-- `sigSource*: ref RootObj` — the OS-signal source, when created
+- `platform*: Platform`: the active I/O backend
+- `bufPool*: seq[ptr UncheckedArray[byte]]`: the shared read-buffer pool
+- `dns*: ref RootObj`: the DNS resolver, when created
+- `sigSource*: ref RootObj`: the OS-signal source, when created
 - `closed*: bool`
 
 ## Buffer pooling
@@ -179,7 +235,7 @@ The platform layer is selected at compile time by `platform.nim`:
 
 Every backend exposes the same surface: `Platform.init`, `add`, `remove`,
 `modify`, `wake`, `poll`, `close`, plus the `Platform`/`PlatformEvent` types.
-You almost never touch these directly — see the [platform API page](https://openpeeps.github.io/powpow/theindex.html).
+You almost never touch these directly: see the [platform API page](https://openpeeps.github.io/powpow/theindex.html).
 
 The **io_uring** backend shares this same `Loop` type and the timer
 wheel/deferred/idle machinery; only the I/O driving differs (submission-based

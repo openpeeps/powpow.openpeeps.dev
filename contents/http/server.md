@@ -26,7 +26,7 @@ default. `populatePools(server, poolSize = 256)` re-prewarms explicitly.
 
 A server created without a loop owns it (`ownsLoop`): `server.run()` blocks
 driving it, `server.stop()`/`server.close()` free it (stopping first when
-called from a callback). A server created with a loop never closes it — the
+called from a callback). A server created with a loop never closes it: the
 owner frees the loop.
 
 ## The handler
@@ -66,7 +66,7 @@ the underlying `TcpServer`; `addConnection(fd)` injects an accepted fd.
 ## Multi-port servers
 
 One server (one loop, one handler) can bind several ports. All ports share
-the handler, address and TLS context — only the port differs:
+the handler, address and TLS context: only the port differs:
 
 ```nim
 server.start(handler, Port(9000), Port(9001))   # varargs form
@@ -77,8 +77,8 @@ server.getLoop().run()
 ```
 
 Runnable version:
-[`examples/httpserver_multiport.nim`](https://github.com/openpeeps/powpow/blob/main/examples/httpserver_multiport.nim)
-— `curl http://localhost:9000/` and `curl http://localhost:9001/` hit the
+[`examples/httpserver_multiport.nim`](https://github.com/openpeeps/powpow/blob/main/examples/httpserver_multiport.nim):
+`curl http://localhost:9000/` and `curl http://localhost:9001/` hit the
 same handler.
 
 ## Response builder
@@ -99,6 +99,11 @@ res.sendError(Http404, "custom message")   # canned error page
 `res.getConn()` → the underlying `Connection`; `res.getClientIp()` → client IP;
 `res.markSent()` marks the response sent without sending.
 
+`res.earlyHints(link)` sends one `103 Early Hints` interim response (repeat
+calls send more; no-op after the final response). Server-sent event streams
+(`res.startSse()`) terminate via `stream.close(trailers = [...])`, which
+appends HTTP trailers after the final chunk when given.
+
 Responses are served with a `Date` header (RFC 7231), pipelined requests are
 processed in order, and keep-alive is on by default
 (`setKeepAliveTimeout(ms)`, default `DefaultKeepAliveMs` = 5000).
@@ -114,10 +119,10 @@ discard res.getConn().send("partial bytes")
 
 ## Serving files
 
-- `res.sendFile(path, req, ...)` — one-shot zero-copy download
-- `res.streamFile(path, req, chunkSize)` — chunked streaming, keep-alive, Range
-- `serveFile(res, req, path, fsRoot, ...)` — full conditional/Range semantics
-- `serveStatic(res, req, urlPrefix, fsRoot, indexFiles)` — static site serving
+- `res.sendFile(path, req, ...)`: one-shot zero-copy download
+- `res.streamFile(path, req, chunkSize)`: chunked streaming, keep-alive, Range
+- `serveFile(res, req, path, fsRoot, ...)`: full conditional/Range semantics
+- `serveStatic(res, req, urlPrefix, fsRoot, indexFiles)`: static site serving
 
 See [static files](static-files) for the full matrix.
 

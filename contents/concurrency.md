@@ -82,6 +82,24 @@ closeThreadPool(tp)       # graceful: drain queued jobs, then tear down
 
 Runnable test-style examples: `tests/test_threadpool.nim`.
 
+## Asyncio on top: futures, TaskGroup, async files
+
+`powpow/asyncio` (see [asyncio](asyncio)) runs `await` continuations on a
+loop thread via the microtask queue. Its structured combinators build on
+the loop's cross-thread primitives:
+
+- `gather`/`allFutures` fail fast: the first error cancels every
+  unfinished sibling (settle callbacks run inline at completion).
+- `TaskGroup` (`newTaskGroup`/`spawn`/`join`/`cancel`) is the nursery form
+  for futures spawned over time; first failure cancels the rest.
+- Async file I/O (`readFileAsync`, `readRangeAsync`, `writeFileAsync`,
+  `writeRangeAsync`) runs the blocking syscalls on a `ThreadPool` and
+  settles the caller's future on its loop via `completeThreadsafe`
+  (raw-pointer slots only; workers never touch loop-owned queues).
+- `completeThreadsafe`/`failThreadsafe` are the general worker-to-loop
+  completion path: plain-bits payloads move directly, `string`/`seq[byte]`
+  by byte copy, everything else is rejected at compile time.
+
 ## How it compares to other Nim thread pools
 
 Nim's built-in `std/threadpool` (`spawn` / `FlowVar`) is **deprecated**; its

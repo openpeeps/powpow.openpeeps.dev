@@ -8,10 +8,11 @@ keywords: ["powpow", "http", "client", "httpclient", "async", "pooling"]
 
 `proto/httpclient.nim` ships two clients with the same request surface:
 
-- **`HttpClient`** — blocking. Owns a private event loop, returns the
+- **`HttpClient`**: blocking. Owns a private event loop, returns the
   response directly, raises `HttpError` on failure.
-- **`AsyncHttpClient`** — awaitable with `std/asyncdispatch`. Same pooling,
-  same response type.
+- **`AsyncHttpClient`**: awaitable with `std/asyncdispatch`, or with
+  `powpow/asyncio` futures when built with `--features:asyncio`. Same
+  pooling, same response type.
 
 Runnable example:
 [`examples/httpclient.nim`](https://github.com/openpeeps/powpow/blob/main/examples/httpclient.nim)
@@ -82,6 +83,41 @@ let client = newHttpClient(keepAlive = true, maxIdlePerHost = 4,
 
 `close()` drains the pool and shuts down the client's private loop.
 
+## Redirects, retries, decompression, cache
+
+All opt-in via public fields (defaults preserve the historical behavior:
+redirects returned as-is, no retries beyond the stale-pool retry, raw
+bodies):
+
+```nim
+let client = newHttpClient(maxRedirects = 5)   # follow 301/302/303/307/308
+client.redirectPolicy = rpSameOriginOnly       # rpFollow | rpSameOriginOnly | rpDisabled
+client.maxRetries = 3                          # transport errors + 429/503
+client.retryBackoffMs = 200                    # base backoff (Retry-After wins)
+client.retryNonIdempotent = true               # also retry POST/PATCH (default false)
+client.autoDecompress = true                   # decode gzip/brotli bodies
+client.etagCache = newETagCache()              # conditional GETs (304 from memory)
+```
+
+Details:
+
+- **Redirects**: `maxRedirects` caps hops (`rpFollow` strips auth headers
+  cross-origin; `rpSameOriginOnly` follows only same scheme/host/port;
+  `rpDisabled` or `maxRedirects = 0` returns 3xx as-is). 303 rewrites to
+  GET; 307/308 preserve method and body.
+- **Retries**: up to `maxRetries` retries on transport failures and
+  429/503 responses, waiting `retryBackoffMs` grown per attempt and
+  honoring `Retry-After` (capped). Only idempotent methods retry unless
+  `retryNonIdempotent` is set; the stale-pooled-connection retry is
+  separate and always available.
+- **Decompression**: with `autoDecompress`, gzip and brotli bodies land in
+  `res.decodedBody` (`res.decodedReady`); unknown encodings stay raw.
+  Response accessors read the decoded body when present.
+- **ETag cache**: with `etagCache` attached, GET responses carrying
+  `ETag`/`Last-Modified` are stored; later GETs send
+  `If-None-Match`/`If-Modified-Since` and a 304 is answered from memory
+  (`res.fromCache`, body in `res.cachedBody`).
+
 ## Unix domain sockets and HTTPS
 
 Both variants speak to Unix-socket servers (POSIX) and HTTPS via
@@ -100,7 +136,7 @@ let secure = tlsClient.get("https://example.com/")
 
 URLs and header names/values are validated (`HttpError` on control
 characters or CR/LF injection). Malformed-response hardening is covered by
-`tests/test_httpclient.nim` and `tests/test_httpclient_security.nim` — see
+`tests/test_httpclient.nim` and `tests/test_httpclient_security.nim`: see
 [testing](../testing) and [security](../security).
 
 ## API reference

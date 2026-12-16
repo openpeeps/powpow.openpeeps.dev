@@ -60,8 +60,8 @@ let srv = newH2Server(loop, handler, sslCtx = ctx)
 Responses use `res.status(code).header(name, value).send(body)`; `res.reset()`
 aborts a stream. Oversize header blocks get an automatic `431`.
 
-Runnable version: [`examples/http2server.nim`](https://github.com/openpeeps/powpow/blob/main/examples/http2server.nim)
-— `h2` over TLS by default with an embedded self-signed cert (open
+Runnable version: [`examples/http2server.nim`](https://github.com/openpeeps/powpow/blob/main/examples/http2server.nim),
+`h2` over TLS by default with an embedded self-signed cert (open
 `https://localhost:9040/` in a browser and accept the warning),
 `--h2c` for cleartext, `--tls cert.pem key.pem` for your own cert.
 
@@ -117,18 +117,31 @@ curl -k --http2 https://localhost:9040/hello
 `newH2Server(loop, handler, maxConcurrent = 128, maxHeaderList = 16384,
 maxBody = 8 * 1024 * 1024)`:
 
-- `maxConcurrent` — streams beyond it are refused with `RST_STREAM(REFUSED)`.
-- `maxHeaderList` — decoded header lists beyond it get `431`.
-- `maxBody` — request/response bodies beyond it are refused with
+- `maxConcurrent`: streams beyond it are refused with `RST_STREAM(REFUSED)`.
+- `maxHeaderList`: decoded header lists beyond it get `431`.
+- `maxBody`: request/response bodies beyond it are refused with
   `RST_STREAM(CANCEL)`.
 
 Flow control follows the spec on both levels (64 KiB windows with
 `WINDOW_UPDATE` top-ups); DATA is chunked to the peer's max frame size and
-queued behind open windows. SETTINGS understood: `HEADER_TABLE_SIZE`
-(caps our HPACK encoder), `INITIAL_WINDOW_SIZE`, `MAX_FRAME_SIZE`,
-`MAX_CONCURRENT_STREAMS`. `ENABLE_PUSH` is accepted and ignored — server
-push (`PUSH_PROMISE`) is a connection error, as is any `PRIORITY`
-scheduling beyond validation.
+queued behind open windows. The connection window autotunes upward as
+streams complete (bounded by `connAutotuneCap`), and total staged DATA is
+capped (`-d:H2MaxPendingBytes=…`, default 16 MiB): sends beyond the cap
+fail fast instead of buffering without bound.
+
+Priorities are weighted round-robin (flat weights, no dependency tree):
+each stream's `PRIORITY` weight (1..256, default 16, settable via
+`stream.weight`) earns it `weight/16` max-frames per round, so byte order
+is preserved per stream while heavier streams drain proportionally faster.
+Malformed priority signaling is tolerated; header-block fragmentation is
+bounded (`-d:H2MaxBlockFrags=…`, default 128, with a repeat-offense kill
+after `-d:H2FragBombLimit=…`, default 2) so CONTINUATION floods cannot pin
+the connection.
+
+SETTINGS understood: `HEADER_TABLE_SIZE` (caps our HPACK encoder),
+`INITIAL_WINDOW_SIZE`, `MAX_FRAME_SIZE`, `MAX_CONCURRENT_STREAMS`.
+`ENABLE_PUSH` is accepted and ignored: server push (`PUSH_PROMISE`) is a
+connection error.
 
 ## I/O backends
 
@@ -143,7 +156,8 @@ io_uring parallelism suits best (see [performance](../performance)).
 
 - H2 API is native (`H2Request`/`H2Response`); sharing the H1
   `OnRequestCallback` is future work.
-- No server push, no weighted priority scheduling.
+- No server push. Priority scheduling is flat weighted round-robin (see
+  above); dependency trees from the RFC are not modeled.
 - Request bodies are buffered (bounded by `maxBody`); no trailers API yet
   (trailing `HEADERS` merge into the header list).
 - Graceful `GOAWAY` drain serves in-flight streams on receipt; `close()`

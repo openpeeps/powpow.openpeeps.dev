@@ -7,16 +7,16 @@ keywords: ["powpow", "stream", "iostream", "pipe", "socketpair", "ipc", "raw fd"
 # Streams (raw-fd I/O)
 
 `stream.nim` exposes `IoStream`, a wrapper that drives an arbitrary non-blocking
-file descriptor from the event loop — the same machinery `Connection` uses, but
+file descriptor from the event loop: the same machinery `Connection` uses, but
 for any fd, not just sockets.
 
 Runnable example: [`examples/stream_pipe.nim`](https://github.com/openpeeps/powpow/blob/main/examples/stream_pipe.nim).
 
 ## What it enables
 
-- **Pipes** — read from / write to `pipe(2)` ends
-- **Subprocess stdout / stdin** — a pipe pair handed to `fork`/`exec`
-- **IPC** — `socketpair(AF_UNIX, SOCK_STREAM)` full-duplex channels
+- **Pipes**: read from / write to `pipe(2)` ends
+- **Subprocess stdout / stdin**: a pipe pair handed to `fork`/`exec`
+- **IPC**: `socketpair(AF_UNIX, SOCK_STREAM)` full-duplex channels
 - **Unix domain sockets** (in addition to the TCP-based `listenUnix`)
 - **Regular-file fds** on macOS/BSD (see [platform notes](#platform-notes))
 
@@ -56,7 +56,9 @@ owned loop (stopping first when called from a callback). Closing either end of
 an owned pair tears the shared loop down, so close both ends together and treat
 the first `close` as terminal for the pair. A borrowed loop is never closed.
 
-> Note: `cast[string](data)` on an `openArray[byte]` is **not** valid — it reads
+> Note: `cast[string](data)` on an `openArray[byte]` is **not** valid: it
+> reinterprets the slice header as a string header. Copy explicitly, as in
+> the `toStr` helper above.
 
 ## Writing
 
@@ -68,7 +70,7 @@ discard s.write("hello")     # openArray[byte] or string
 ```
 
 - Returns the full `data.len` when accepted (sent or buffered).
-- Returns `-1` on a hard error (e.g. `EPIPE` when the peer closed) — the stream
+- Returns `-1` on a hard error (e.g. `EPIPE` when the peer closed): the stream
   is closed and `onClose` fires. SIGPIPE is globally ignored by powpow, so this
   never crashes your process.
 - A queued-write cap (32 MiB by default, `MaxIoStreamWriteBuffer`) protects
@@ -76,9 +78,9 @@ discard s.write("hello")     # openArray[byte] or string
 
 ## Backpressure
 
-**Reads** — `pause()` removes the read watch (no more `onData` until
+**Reads**: `pause()` removes the read watch (no more `onData` until
 `resume()`). A paused reader stops draining the fd, the kernel buffer fills, and
-the writer blocks — which is exactly the point of pipes. Pending writes still
+the writer blocks, which is exactly the point of pipes. Pending writes still
 flush while paused.
 
 ```nim
@@ -86,13 +88,13 @@ s.pause()       # stop reading; apply backpressure to the writer
 s.resume()      # re-arm the read watch and drain anything buffered meanwhile
 ```
 
-**Writes** — partial writes are buffered and flushed via the loop's Write
+**Writes**: partial writes are buffered and flushed via the loop's Write
 events, so a slow consumer can never stall the loop.
 
 ## Closing
 
 `close` is the single terminal transition: it unregisters the fd, closes it,
-returns the read buffer, and fires `onClose` **exactly once** — whether reached
+returns the read buffer, and fires `onClose` **exactly once**: whether reached
 by peer EOF, a hard error, or an explicit call.
 
 ```nim
@@ -105,11 +107,13 @@ s.closeAfterWrite()      # flush pending writes, then close (EOF to the peer)
 | fd type | macOS / BSD (kqueue) | Linux (epoll) | Windows |
 |---|---|---|---|
 | pipe / socketpair / UDS | yes | yes | not yet (IOCP is sockets-only) |
-| regular file | yes (`EVFILT_READ`) | no (epoll rejects regular files) | — |
+| regular file | yes (`EVFILT_READ`) | no (epoll rejects regular files) | n/a |
 
-Regular-file streaming on Linux belongs to the planned thread-pool work, and the
-whole module compiles to nothing on Windows (same posture as the signal
-self-pipe).
+On Linux, regular files are rejected by epoll: use the threadpool-backed
+async file API (`readFileAsync` and friends, see [asyncio](../asyncio))
+instead. On Windows the module supports socket fds only (IOCP cannot poll
+pipes or files); subprocess pipe capture goes through
+[process](process) instead.
 
 ## API reference
 
