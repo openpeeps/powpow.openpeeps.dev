@@ -61,8 +61,13 @@ them visible in the source and the benchmark numbers below.
   at ~3.2M/s (p50 0.26us) in the empty-loop regime above, versus ~139k/s
   for `std/asyncdispatch` and ~36k/s for Chronos on the same host; gathered
   timers and TCP echo are in the same band across frameworks (echo favors
-  asyncio: ~31.6k req/s single-connection). Benchmarks:
-  `examples/bench_await*.nim`, `bench_gather*.nim`, `bench_echo*.nim`.
+  asyncio: ~31.6k req/s single-connection). Awaiting an already completed
+  future is inline everywhere (~7.9M/s on all three), so the sleep(0) gap
+  is pure scheduling. Benchmarks in `examples/benches/`:
+  `bench_await*.nim`, `bench_gather*.nim`, `bench_echo*.nim`, plus the
+  in-depth set (`bench_ready`, `bench_pingpong`, `bench_spawn`,
+  `bench_race`, `bench_cancel`, `bench_timer`, each with `_ad` and
+  `_chronos` twins).
 
 ## io_uring: what to expect
 

@@ -96,11 +96,18 @@ standalone demo.
 
 ## Benchmarks
 
-Micro-benchmark triples (asyncio / asyncdispatch / Chronos), release builds:
+Micro-benchmark triples (asyncio / asyncdispatch / Chronos), release
+builds, all under `examples/benches/`:
 
 - `bench_await*.nim`: sequential `sleepAsync(0)` cycles (throughput, p50/p99)
 - `bench_gather*.nim`: N concurrent one-shot timers gathered at once
 - `bench_echo*.nim`: TCP echo over `AsyncStream` (sequential, then 8 conns)
+- `bench_ready*.nim`: awaiting an already-completed future (scheduling floor)
+- `bench_pingpong*.nim`: two-task token handoff (inter-task resumption)
+- `bench_spawn*.nim`: async frame creation at scale
+- `bench_race*.nim`: first-settle racing plus loser cancellation
+- `bench_cancel*.nim`: cancellation settle latency
+- `bench_timer*.nim`: sequential 1ms timer excess over requested time
 - `l7proxy_bench.nim`: L7 reverse-proxy throughput harness
 
 ## Port map
