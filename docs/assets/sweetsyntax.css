@@ -9,10 +9,14 @@
    which flip between dark and light values per `html[data-bs-theme]`,
    so code blocks adapt to the active theme.
    ========================================================================== */
+pre {
+  position:relative
+}
+
 pre code[class*="language-"] {
   display: block;
   overflow-x: auto;
-  padding: 1em;
+  padding: 1.5em 1em 1em;
   background: var(--booyaka-code-bg);
   color: var(--booyaka-code-fg);
   /* border: 1px solid var(--booyaka-code-border); */
@@ -125,8 +129,25 @@ pre code .ident.self,
 pre code .ident.this,
 pre code .ident.super,
 pre code .ident.echo,
-pre code .ident.result {
+pre code .ident.result,
+pre code .ident.iterator,
+pre code .ident.object {
   color: var(--booyaka-code-keyword);
+}
+
+/* Tim Engine: element DSL tag names */
+pre code .ident.tag {
+  color: #7ee787;
+}
+
+/* Tim Engine: type names */
+pre code .ident.typename {
+  color: #79c0ff;
+}
+
+/* Tim Engine: directives (@import, @javascript, @client, @end, ...) */
+pre code .ident.directive {
+  color: #d2a8ff;
 }
 
 /* line numbers (enabled via `content.code_line_numbers`) */
