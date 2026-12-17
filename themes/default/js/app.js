@@ -72,12 +72,16 @@ const UI = {
       this.initSmoothAnchors();
       this.initExternalLinksDecorator();
 
-      sidebarNavigation.querySelectorAll('a').forEach(link => link.classList.remove('active', 'booyaka-active'));
-      // after fetching new content, we want to make the current page's link active in the sidebar
-      const currentPath = location.pathname;
-      const activeLink = sidebarNavigation.querySelector(`a[href="${currentPath}"]`);
-      if (activeLink) {
-        activeLink.classList.add('active', 'booyaka-active');
+      // Highlight the current page's sidebar link, when the layout
+      // has a sidebar at all (custom pages may not).
+      if (sidebarNavigation) {
+        sidebarNavigation.querySelectorAll('a').forEach(link => link.classList.remove('active', 'booyaka-active'));
+        // after fetching new content, we want to make the current page's link active in the sidebar
+        const currentPath = location.pathname;
+        const activeLink = sidebarNavigation.querySelector(`a[href="${currentPath}"]`);
+        if (activeLink) {
+          activeLink.classList.add('active', 'booyaka-active');
+        }
       }
 
       this.initTheme();
@@ -89,9 +93,13 @@ const UI = {
     }.bind(this) // bind 'this' to ensure the correct context inside the callback
 
     // Intercept clicks on internal links to enable SPA-like navigation without full page reloads.
+    // Marked links/regions (`data-no-spa`) and opted-out pages (`<html data-no-spa>`)
+    // always fall through to a full page load.
     let sidebarNavigation = document.querySelector('.sidebar-navigation')
     document.addEventListener('click', (e) => {
       const a = e.target.closest('a');
+      if (a && a.closest('[data-no-spa]')) return;
+      if (document.documentElement.hasAttribute('data-no-spa')) return;
       if (a &&  a.href &&  a.origin === location.origin && !a.hasAttribute('download') && 
         !a.target &&  !a.href.startsWith('mailto:') &&  !a.href.startsWith('tel:') && !a.getAttribute('href').startsWith('#')) {
         e.preventDefault();
@@ -191,9 +199,19 @@ const UI = {
     // Subpath prefix for static builds served from a subdirectory
     // (e.g. `/carne`); exposed by the layout as `<html data-base-path>`.
     const basePath = (document.documentElement.dataset.basePath || '').replace(/\/$/, '');
+    // External URLs must never be prefixed with the subpath prefix.
+    const resolveUrl = (path) => {
+      if (/^(https?:\/\/|\/\/|mailto:|tel:|#|data:|blob:)/.test(path)) return path;
+      return path !== '/' ? `${basePath}/${String(path).replace(/^\//, '')}` : `${basePath}/`;
+    };
     fetch(basePath + "/results.json").then(response => response.json()).then(data => {
       if(!data) return;
       let spotlightForm = document.querySelector('.spotlight-form');
+      // Custom pages may ship no search form at all.
+      if (!spotlightForm) return;
+      // The form exists but the input may not (same guard, same return).
+      const spotlightInput = spotlightForm.querySelector('.spotlight');
+      if (!spotlightInput) return;
       let spotlightAutocomplete = document.createElement('div');
       spotlightAutocomplete.classList.add('position-fixed', 'border', 'list-unstyled', 'w-100', 'rounded-4', 'p-2', 'd-none', 'spotlight-autocomplete');
       spotlightAutocomplete.style.top = '68px'
@@ -235,14 +253,14 @@ const UI = {
       
       // pressing cmd/ctrl + / focuses the search input
       var isSpotlightFocused = false;
-      spotlightForm.querySelector('.spotlight').addEventListener('click', function() {
+      spotlightInput.addEventListener('click', function() {
         isSpotlightFocused = true;
       });
 
       document.addEventListener('keydown', function(event) {
         if (event.key === '/' && (event.metaKey || event.ctrlKey)) {
           event.preventDefault();
-          spotlightForm.querySelector('.spotlight').focus();
+          spotlightInput.focus();
           isSpotlightFocused = true;
         }
         // handle arrow keys and enter for navigating the autocomplete list
@@ -270,7 +288,7 @@ const UI = {
               // and fill the search input with it, so that when user goes back,
               // they see the title of the page they visited instead of the search query
               let title = items[index].querySelector('span.d-block').textContent;
-              spotlightForm.querySelector('.spotlight').value = title;
+              spotlightInput.value = title;
               // navigate to the selected page
               items[index].click();
             }
@@ -292,7 +310,7 @@ const UI = {
           let li = document.createElement('li');
           let a = document.createElement('a');
           a.classList.add('d-block', 'rounded-4', 'py-2', 'px-3', 'border-0', 'text-decoration-none', 'spotlight-autocomplete-item');
-          a.href = r.item.url != '/' ? `${basePath}/${String(r.item.url).replace(/^\//, '')}` : `${basePath}/`;
+          a.href = resolveUrl(r.item.url);
           a.innerHTML = `<span class="d-block">${r.item.title}</span><span class="text-muted small d-block lh-sm">${r.item.description}</span>`;
           li.appendChild(a);
 
@@ -322,18 +340,16 @@ const UI = {
         }
       }
   
-      let spotlight = document.querySelector('.spotlight');
-
-      spotlight.addEventListener('keydown', function(event) {
+      spotlightInput.addEventListener('keydown', function(event) {
         if (event.key === '/' && (event.metaKey || event.ctrlKey)) {
           event.preventDefault();
-          spotlight.focus();
+          spotlightInput.focus();
         } else if(event.key === 'Escape') {
           spotlightAutocomplete.classList.add('d-none');
         }
       });
   
-      spotlight.addEventListener('input', function(event) {
+      spotlightInput.addEventListener('input', function(event) {
         const query = event.target.value;
         if(query.length <= 3) {
           spotlightAutocomplete.classList.add('d-none');
@@ -403,8 +419,19 @@ const UI = {
         e.preventDefault();
         const script = document.querySelector('script[data-markdown-source]');
         if (script) {
+          // Payload shape: {"markdown": "<raw markdown source>"}. The key
+          // arrives JSON-encoded (it is embedded pre-encoded), so unwrap
+          // it when possible; a bare JSON string payload also works.
+          const unwrap = (s) => {
+            try { const v = JSON.parse(s); return typeof v === 'string' ? v : s; }
+            catch (_) { return s; }
+          };
           let markdown = '';
-          try { markdown = JSON.parse(script.textContent); } catch (err) { markdown = ''; }
+          try {
+            const parsed = JSON.parse(script.textContent);
+            if (parsed && typeof parsed.markdown === 'string') markdown = unwrap(parsed.markdown);
+            else if (typeof parsed === 'string') markdown = parsed;
+          } catch (err) { markdown = ''; }
           this.copyTextToClipboard(markdown);
           this.flashCopied(copyMarkdownItem);
         }
@@ -494,7 +521,12 @@ const UI = {
    */
   initStickySidebar: function() {
     const sidebars = document.querySelectorAll('.sticky-sidebar');
-    const navbarHeight = document.querySelector('.navbar-container-area').offsetHeight;
+    // Custom pages may ship no sidebars or navbar at all: bail out
+    // instead of crashing on a null element.
+    if (sidebars.length === 0) return;
+    const navbar = document.querySelector('.navbar-container-area');
+    if (!navbar) return;
+    const navbarHeight = navbar.offsetHeight;
     const extraPadding = 30; // px, adjust for pt-5 effect
     function updateSidebarTop() {
       for (const sidebar of sidebars) {
@@ -600,6 +632,12 @@ const UI = {
         // parse the returned HTML and extract the new view
         const parser = new DOMParser();
         const doc = parser.parseFromString(html, 'text/html');
+        // The target page opted out of SPA swapping (`<html data-no-spa>`):
+        // load it fully instead of swapping containers.
+        if (doc.documentElement && doc.documentElement.hasAttribute('data-no-spa')) {
+          location.href = url;
+          return;
+        }
         const newView = doc.querySelector('[data-view]');
         const currentView = document.querySelector('[data-view]');
         const newToc = doc.querySelector('[data-view-right]');
@@ -725,8 +763,22 @@ const UI = {
    * actions can flash their inline "Copied!" feedback; navigation
    * swaps the content (and the menu with it) anyway. Delegated on
    * `document` so SPA swaps keep working without re-binding.
+   *
+   * Without Popper, Bootstrap positions menus purely from CSS, but only
+   * when they carry `data-bs-popper` (otherwise the menu renders in-flow,
+   * next to the toggle instead of below it). That attribute is stamped
+   * here so no template change is needed; it re-runs after every SPA
+   * swap through `UI.onReload`.
    */
   initDropdowns: function() {
+    const markStaticMenus = () => {
+      document.querySelectorAll('[data-bs-toggle="dropdown"]').forEach(toggle => {
+        const menu = toggle.parentElement ? toggle.parentElement.querySelector('.dropdown-menu') : null;
+        if (menu) menu.setAttribute('data-bs-popper', 'static');
+      });
+    };
+    this.onReload(markStaticMenus);
+    markStaticMenus();
     const closeAll = (except) => {
       document.querySelectorAll('[data-bs-toggle="dropdown"]').forEach(toggle => {
         if (toggle === except) return;
@@ -738,6 +790,19 @@ const UI = {
     document.addEventListener('click', (e) => {
       const toggle = e.target.closest('[data-bs-toggle="dropdown"]');
       if (!toggle) {
+        // Clicking a menu item closes the menu. Copy actions flash
+        // "Copied!" first (see `flashCopied`), so their menu closes
+        // after that feedback instead of instantly.
+        const menuItem = e.target.closest('.dropdown-menu a, .dropdown-menu button');
+        if (menuItem) {
+          if (menuItem.closest('[data-share="copy-url"], [data-share="copy-markdown"]')) {
+            const openMenu = menuItem.closest('.dropdown-menu');
+            setTimeout(() => { if (openMenu) openMenu.classList.remove('show'); }, 1200);
+          } else {
+            closeAll();
+          }
+          return;
+        }
         if (!e.target.closest('.dropdown-menu')) closeAll();
         return;
       }
@@ -771,6 +836,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const mainArea = document.querySelector('div[data-area="main"]');
   const leftSidebar = document.querySelector('div[data-area="left"]');
   const rightSidebar = document.querySelector('div[data-area="right"]');
+
+  // Custom pages may ship no sidebar layout at all: without these
+  // regions there is nothing to toggle, so stop instead of crashing.
+  if (!mainArea || !leftSidebar || !rightSidebar) return;
 
   // Load preferences from localStorage
   let isLeftSidebarVisible = localStorage.getItem('leftSidebarVisible') !== 'false';
@@ -811,6 +880,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const areaName = btn.getAttribute('data-toggle-area');
       const areaElement = document.querySelector(`div[data-area="${areaName}"]`);
       const icon = btn.querySelectorAll('span');
+      if (!areaElement) return;
       if (areaElement.classList.contains('d-lg-block')) {
         areaElement.classList.remove('d-lg-block');
         areaElement.classList.add('d-none');
@@ -834,8 +904,10 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       updateMainAreaCols();
       // Optionally toggle icons here
-      icon[0].classList.toggle('d-none');
-      icon[1].classList.toggle('d-none');
+      if (icon.length >= 2) {
+        icon[0].classList.toggle('d-none');
+        icon[1].classList.toggle('d-none');
+      }
     });
   });
 

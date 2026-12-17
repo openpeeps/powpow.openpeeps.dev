@@ -2,7 +2,7 @@ div.navbar-container-area.sticky-top.user-select-none
   if $this["site"]["hasNotifications"] == true:
     div.text-center.border-bottom.border-booyaka.p-1.small: $this["config"]["header"]["notification"]
   nav.navbar.navbar-expand-lg.py-1
-    div.container-fluid.d-flex
+    div.container.d-flex
       a.navbar-brand.fw-bold.py-0 href=toString($this["version"]["path"]) & "/"
         img src=$this["site"]["logo"] height="32"
         if $this["site"]["hasLogo"] != true or $this["config"]["metadata"]["logo_keep_gradient"] == true:
@@ -55,7 +55,7 @@ div.navbar-container-area.sticky-top.user-select-none
           ul.navbar-nav.ms-auto.mb-2.mb-lg-0
             for $navItem in items($this["config"]["navbar"]):
               li.nav-item.mx-1
-                a.nav-link.fw-medium href=toString($this["version"]["path"]) & $navItem["url"]: $navItem["title"]
+                a.nav-link.fw-medium data-no-spa href=url(toString($navItem["url"]), toString($this["version"]["path"])): $navItem["title"]
 
 div.container-fluid.my-4 style="min-height:calc(100vh - 150px)"
   div.row > div.col-lg-12.col-xl-10.mx-auto > div.row

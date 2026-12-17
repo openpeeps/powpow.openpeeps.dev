@@ -24,10 +24,9 @@ div.px-lg-4.px-2 > div.container-fluid data-view data-page-title=$this["markdown
       div.col-6 > h6.my-0: $this["markdown"]["section"]
       div.col-6.text-end
         div.btn-group
-          button type="button" aria-label="Share this page" class="btn btn-secondary btn-sm border-end rounded-start-3 d-flex align-items-center"
-            span.ms-1: "Share page"
-          button type="button" aria-label="Open share options" class="btn btn-secondary btn-sm dropdown-toggle dropdown-toggle-split rounded-end-3" data-bs-toggle="dropdown" aria-expanded="false"
-            span class="visually-hidden": "Toggle Dropdown"
+          // Single dropdown button (label + caret): toggles the menu below.
+          // The `.btn-group` wrapper stays as the positioned anchor for it.
+          button type="button" aria-label="Share this page" class="btn btn-secondary btn-sm dropdown-toggle rounded-3 d-flex align-items-center gap-1" data-bs-toggle="dropdown" aria-expanded="false": "Share page"
           ul.dropdown-menu.dropdown-menu-sm.dropdown-menu-end.rounded-4.shadow-lg style="font-size:0.85em"
             li
               a.dropdown-item.d-flex.align-items-center.gap-2 data-share="copy-url"
@@ -59,7 +58,10 @@ div.px-lg-4.px-2 > div.container-fluid data-view data-page-title=$this["markdown
       // Raw Markdown source of the current page, embedded as JSON in a
       // `<script type="application/json">` element so the "Copy as Markdown"
       // share action can copy it to the clipboard.
-      script type="application/json": toJson({})
+      script type="application/json" data-markdown-source
+        toString({
+          "markdown": $this["markdown"]["markdown_source_json"]
+        })
 
       div.page-header.mb-4
         h1.display-6.mt-3.fw-normal: $this["markdown"]["meta"]["title"]
@@ -81,13 +83,13 @@ div.px-lg-4.px-2 > div.container-fluid data-view data-page-title=$this["markdown
         div.col-lg-6.col-md-6
           if $this["markdown"]["navigation"]["previous"] != nil:
             const previousItem = $this["markdown"]["navigation"]["previous"]
-            a.btn.btn-outline-secondary.border-2.rounded-4.px-4.py-3.w-100.text-start href=toString($this["version"]["path"]) & $previousItem["url"]
+            a.btn.btn-outline-secondary.border-2.rounded-4.px-4.py-3.w-100.text-start href=url(toString($previousItem["url"]), toString($this["version"]["path"]))
               span.text-muted.small: "← Previous"
               span.d-block.mt-1.h6.text-body-emphasis: $previousItem["title"]
         div.col-lg-6.col-md-6
           if $this["markdown"]["navigation"]["next"] != nil:
             const nextItem = $this["markdown"]["navigation"]["next"]
-            a.btn.btn-outline-secondary.border-2.rounded-4.px-4.py-3.w-100.text-end href=toString($this["version"]["path"]) & $nextItem["url"]
+            a.btn.btn-outline-secondary.border-2.rounded-4.px-4.py-3.w-100.text-end href=url(toString($nextItem["url"]), toString($this["version"]["path"]))
               span.text-muted.small: "Next →"
               span.d-block.mt-1.h6.text-body-emphasis: $nextItem["title"]
 
